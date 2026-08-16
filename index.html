@@ -1,0 +1,1258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Supply Order Rail</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Work+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<!-- Firebase (Firestore) — used to store orders so the site works standalone on GitHub Pages -->
+<script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore-compat.js"></script>
+<style>
+  :root{
+    --rail:#20302A;
+    --rail-dark:#16211C;
+    --paper:#F7F3E9;
+    --paper-dim:#EDE7D6;
+    --ink:#20302A;
+    --ink-soft:#5B6B62;
+    --chili:#C8452E;
+    --chili-dark:#A3391F;
+    --amber:#D89B3C;
+    --sage:#5F8B6E;
+    --line:#D9D2BE;
+    --danger:#B23A3A;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0;
+    background:var(--rail);
+    background-image:
+      radial-gradient(circle at 20% 10%, rgba(255,255,255,0.03), transparent 40%),
+      radial-gradient(circle at 80% 90%, rgba(255,255,255,0.03), transparent 40%);
+    font-family:'Work Sans',sans-serif;
+    color:var(--ink);
+    min-height:100vh;
+  }
+  .mono{font-family:'IBM Plex Mono',monospace;}
+
+  /* rail header */
+  .rail-head{
+    padding:22px 20px 16px;
+    border-bottom:2px dashed rgba(255,255,255,0.15);
+  }
+  .rail-head .eyebrow{
+    color:var(--amber);
+    font-family:'IBM Plex Mono',monospace;
+    font-size:11px;
+    letter-spacing:.14em;
+    text-transform:uppercase;
+    margin:0 0 6px;
+  }
+  .rail-head h1{
+    color:var(--paper);
+    font-size:26px;
+    margin:0;
+    font-weight:700;
+    letter-spacing:-0.01em;
+  }
+  .rail-head p{
+    color:rgba(247,243,233,0.6);
+    font-size:13px;
+    margin:6px 0 0;
+  }
+
+  .tabbar{
+    display:flex;
+    gap:6px;
+    padding:14px 20px 0;
+  }
+  .tabbtn{
+    font-family:'IBM Plex Mono',monospace;
+    font-size:12px;
+    letter-spacing:.06em;
+    text-transform:uppercase;
+    background:transparent;
+    color:rgba(247,243,233,0.55);
+    border:none;
+    border-bottom:2px solid transparent;
+    padding:10px 4px;
+    cursor:pointer;
+    margin-right:14px;
+  }
+  .tabbtn.active{
+    color:var(--paper);
+    border-bottom-color:var(--chili);
+  }
+
+  .stage{
+    padding:16px 20px 100px;
+    max-width:960px;
+    margin:0 auto;
+  }
+
+  /* customer clip selector */
+  .clip-row{
+    display:flex;
+    gap:10px;
+    margin-bottom:16px;
+    flex-wrap:wrap;
+  }
+  .clip{
+    position:relative;
+    background:var(--paper);
+    border-radius:3px;
+    padding:10px 16px 9px;
+    font-family:'IBM Plex Mono',monospace;
+    font-size:13px;
+    font-weight:600;
+    color:var(--ink-soft);
+    cursor:pointer;
+    border:1px solid var(--line);
+    box-shadow:0 2px 0 rgba(0,0,0,0.15);
+    transition:transform .12s ease;
+  }
+  .clip:hover{transform:translateY(-1px);}
+  .clip.active{
+    color:var(--paper);
+    background:var(--chili);
+    border-color:var(--chili-dark);
+  }
+  .clip::before{
+    content:'';
+    position:absolute;
+    top:-6px;left:50%;
+    transform:translateX(-50%);
+    width:18px;height:10px;
+    background:#8b8b8b;
+    border-radius:2px;
+    box-shadow:0 1px 2px rgba(0,0,0,0.4);
+  }
+
+  .searchwrap{
+    position:relative;
+    margin-bottom:14px;
+  }
+  .searchwrap input{
+    width:100%;
+    padding:12px 14px 12px 38px;
+    border-radius:6px;
+    border:1px solid var(--line);
+    background:var(--paper);
+    font-family:'Work Sans',sans-serif;
+    font-size:14px;
+    color:var(--ink);
+  }
+  .searchwrap input:focus{outline:2px solid var(--amber); outline-offset:1px;}
+  .searchwrap .ico{
+    position:absolute; left:12px; top:50%; transform:translateY(-50%);
+    color:var(--ink-soft); font-size:14px;
+  }
+
+  /* group-by toggle */
+  .group-toggle{
+    display:flex;
+    align-items:center;
+    gap:8px;
+    margin-bottom:18px;
+    flex-wrap:wrap;
+  }
+  .group-toggle .gt-label{
+    font-family:'IBM Plex Mono',monospace;
+    font-size:11px;
+    color:rgba(247,243,233,0.5);
+    text-transform:uppercase;
+    letter-spacing:.05em;
+    margin-right:2px;
+  }
+  .gtbtn{
+    font-family:'IBM Plex Mono',monospace;
+    font-size:12px;
+    letter-spacing:.03em;
+    background:rgba(247,243,233,0.08);
+    color:rgba(247,243,233,0.65);
+    border:1px solid rgba(247,243,233,0.18);
+    border-radius:20px;
+    padding:8px 14px;
+    cursor:pointer;
+  }
+  .gtbtn.active{
+    background:var(--chili);
+    color:var(--paper);
+    border-color:var(--chili-dark);
+  }
+
+  .custom-item-box{
+    background:var(--paper-dim);
+    border:1px dashed var(--ink-soft);
+    border-radius:8px;
+    padding:12px 14px;
+    margin-bottom:18px;
+  }
+  .custom-item-head{
+    font-family:'IBM Plex Mono',monospace;
+    font-size:11.5px;
+    color:var(--ink-soft);
+    text-transform:uppercase;
+    letter-spacing:.04em;
+    margin-bottom:8px;
+  }
+  .custom-item-head .cnt{text-transform:none; letter-spacing:0; color:var(--ink-soft); opacity:.75;}
+  .custom-item-row{
+    display:flex;
+    gap:8px;
+    flex-wrap:wrap;
+  }
+  .custom-item-row input{
+    border:1px solid var(--line);
+    border-radius:6px;
+    padding:9px 10px;
+    font-family:'Work Sans',sans-serif;
+    font-size:13px;
+    background:var(--paper);
+  }
+  .custom-item-row .custom-name{flex:2 1 160px;}
+  .custom-item-row .custom-unit{flex:1 1 110px;}
+  .custom-item-row .custom-qty{flex:0 1 70px;}
+  .custom-add{flex:0 0 auto; align-self:stretch;}
+  @media (max-width:520px){
+    .custom-item-row input, .custom-add{flex:1 1 100%;}
+  }
+
+  .group{margin-bottom:20px;}
+  .group-head{
+    display:flex;
+    align-items:baseline;
+    gap:8px;
+    color:var(--paper);
+    font-family:'IBM Plex Mono',monospace;
+    font-size:12px;
+    letter-spacing:.08em;
+    text-transform:uppercase;
+    margin:0 0 8px 2px;
+  }
+  .group-head .cnt{color:rgba(247,243,233,0.45); font-weight:400; text-transform:none; letter-spacing:0;}
+
+  .prod-list{
+    background:var(--paper);
+    border-radius:8px;
+    overflow:hidden;
+    border:1px solid var(--line);
+  }
+  .prod-row{
+    display:flex;
+    align-items:center;
+    gap:12px;
+    padding:11px 14px;
+    border-bottom:1px solid var(--line);
+  }
+  .prod-row:last-child{border-bottom:none;}
+  .prod-name{
+    flex:1;
+    font-size:14px;
+    line-height:1.3;
+  }
+  .prod-unit{
+    font-family:'IBM Plex Mono',monospace;
+    font-size:11px;
+    color:var(--ink-soft);
+    background:var(--paper-dim);
+    padding:3px 7px;
+    border-radius:4px;
+    white-space:nowrap;
+  }
+  .qty-ctrl{
+    display:flex;
+    align-items:center;
+    gap:6px;
+    background:var(--paper-dim);
+    border-radius:6px;
+    padding:3px;
+  }
+  .qty-ctrl button{
+    width:26px;height:26px;
+    border:none;
+    border-radius:4px;
+    background:var(--paper);
+    color:var(--ink);
+    font-size:15px;
+    cursor:pointer;
+    font-family:'IBM Plex Mono',monospace;
+  }
+  .qty-ctrl button:active{background:var(--chili); color:var(--paper);}
+  .qty-ctrl input.qty-decimal{
+    width:46px;
+  }
+  .qty-ctrl input{
+    width:38px;
+    text-align:center;
+    border:none;
+    background:transparent;
+    font-family:'IBM Plex Mono',monospace;
+    font-size:14px;
+    font-weight:600;
+  }
+  .addbtn{
+    font-family:'IBM Plex Mono',monospace;
+    font-size:11px;
+    text-transform:uppercase;
+    letter-spacing:.04em;
+    background:var(--sage);
+    color:var(--paper);
+    border:none;
+    border-radius:5px;
+    padding:8px 10px;
+    cursor:pointer;
+    white-space:nowrap;
+  }
+  .addbtn.added{background:var(--ink-soft);}
+
+  .empty-note{
+    color:rgba(247,243,233,0.5);
+    font-size:13px;
+    text-align:center;
+    padding:30px 10px;
+  }
+
+  /* floating cart */
+  .cart-fab{
+    position:fixed;
+    right:20px; bottom:20px;
+    background:var(--chili);
+    color:var(--paper);
+    border:none;
+    border-radius:30px;
+    padding:14px 20px;
+    font-family:'IBM Plex Mono',monospace;
+    font-weight:600;
+    font-size:14px;
+    cursor:pointer;
+    box-shadow:0 4px 14px rgba(0,0,0,0.35);
+    z-index:50;
+    display:flex;
+    align-items:center;
+    gap:8px;
+  }
+  .cart-fab .badge{
+    background:var(--paper);
+    color:var(--chili);
+    border-radius:50%;
+    width:20px;height:20px;
+    display:flex;align-items:center;justify-content:center;
+    font-size:11px;
+  }
+
+  .cart-panel{
+    position:fixed;
+    right:20px; bottom:80px;
+    width:340px;
+    max-width:calc(100vw - 40px);
+    max-height:70vh;
+    background:var(--paper);
+    border-radius:10px;
+    box-shadow:0 10px 30px rgba(0,0,0,0.4);
+    display:none;
+    flex-direction:column;
+    z-index:50;
+    border:1px solid var(--line);
+  }
+  .cart-panel.open{display:flex;}
+  .cart-head{
+    padding:14px 16px 10px;
+    border-bottom:2px dashed var(--line);
+    display:flex;
+    justify-content:space-between;
+    align-items:center;
+  }
+  .cart-head h3{margin:0;font-size:15px;}
+  .cart-head .closex{background:none;border:none;font-size:18px;cursor:pointer;color:var(--ink-soft);}
+  .cart-items{overflow-y:auto; padding:6px 16px;}
+  .cart-item{
+    display:flex;
+    align-items:center;
+    gap:8px;
+    padding:9px 0;
+    border-bottom:1px solid var(--line);
+    font-size:13px;
+  }
+  .cart-item:last-child{border-bottom:none;}
+  .cart-item .nm{flex:1; line-height:1.25;}
+  .cart-item .rm{
+    background:none;border:none;color:var(--danger);cursor:pointer;font-size:13px;
+    font-family:'IBM Plex Mono',monospace;
+  }
+  .cart-foot{
+    padding:12px 16px 16px;
+    border-top:1px solid var(--line);
+  }
+  .cart-note{
+    width:100%;
+    border:1px solid var(--line);
+    border-radius:6px;
+    padding:8px 10px;
+    font-family:'Work Sans',sans-serif;
+    font-size:13px;
+    resize:vertical;
+    margin-bottom:10px;
+    min-height:44px;
+  }
+  .submitbtn{
+    width:100%;
+    background:var(--chili);
+    color:var(--paper);
+    border:none;
+    border-radius:6px;
+    padding:12px;
+    font-family:'IBM Plex Mono',monospace;
+    font-weight:700;
+    letter-spacing:.04em;
+    text-transform:uppercase;
+    font-size:13px;
+    cursor:pointer;
+  }
+  .submitbtn:disabled{background:var(--ink-soft); cursor:not-allowed;}
+
+  /* orders / admin view */
+  .summary-row{
+    display:grid;
+    grid-template-columns:repeat(4,1fr);
+    gap:8px;
+    margin-bottom:18px;
+  }
+  .sumcard{
+    background:var(--paper);
+    border-radius:8px;
+    padding:12px;
+    text-align:center;
+    border:1px solid var(--line);
+  }
+  .sumcard .num{font-family:'IBM Plex Mono',monospace; font-size:22px; font-weight:700;}
+  .sumcard .lbl{font-size:11px; color:var(--ink-soft); text-transform:uppercase; letter-spacing:.05em; margin-top:2px;}
+
+  .filter-row{
+    display:flex;
+    gap:8px;
+    margin-bottom:14px;
+    flex-wrap:wrap;
+  }
+  .filter-row select{
+    font-family:'IBM Plex Mono',monospace;
+    font-size:12px;
+    padding:8px 10px;
+    border-radius:6px;
+    border:1px solid var(--line);
+    background:var(--paper);
+    color:var(--ink);
+  }
+
+  .order-card{
+    background:var(--paper);
+    border-radius:8px;
+    border:1px solid var(--line);
+    margin-bottom:12px;
+    overflow:hidden;
+    position:relative;
+  }
+  .order-card::before{
+    content:'';
+    position:absolute; left:0; top:0; bottom:0;
+    width:5px;
+  }
+  .order-card.st-pending::before{background:var(--amber);}
+  .order-card.st-packed::before{background:#4C7EA8;}
+  .order-card.st-shipped::before{background:var(--sage);}
+  .order-card.st-delivered::before{background:#3d6b4c;}
+  .order-card.st-cancelled::before{background:var(--danger);}
+
+  .order-top{
+    display:flex;
+    justify-content:space-between;
+    align-items:flex-start;
+    padding:14px 16px 10px 20px;
+    cursor:pointer;
+    gap:10px;
+  }
+  .order-id{font-family:'IBM Plex Mono',monospace; font-size:12px; color:var(--ink-soft);}
+  .order-cust{font-size:15px; font-weight:600; margin-top:2px;}
+  .order-meta{font-size:12px; color:var(--ink-soft); margin-top:2px;}
+  .status-pill{
+    font-family:'IBM Plex Mono',monospace;
+    font-size:10px;
+    text-transform:uppercase;
+    letter-spacing:.05em;
+    padding:4px 9px;
+    border-radius:20px;
+    white-space:nowrap;
+    color:#fff;
+  }
+  .pill-pending{background:var(--amber);}
+  .pill-packed{background:#4C7EA8;}
+  .pill-shipped{background:var(--sage);}
+  .pill-delivered{background:#3d6b4c;}
+  .pill-cancelled{background:var(--danger);}
+
+  .order-body{
+    display:none;
+    padding:0 16px 14px 20px;
+    border-top:1px dashed var(--line);
+  }
+  .order-body.open{display:block;}
+  .order-items-tbl{width:100%; border-collapse:collapse; margin:10px 0;}
+  .order-items-tbl td{
+    font-size:13px;
+    padding:5px 4px;
+    border-bottom:1px solid var(--paper-dim);
+  }
+  .order-items-tbl td.q{font-family:'IBM Plex Mono',monospace; text-align:right; white-space:nowrap;}
+  .order-note-box{
+    font-size:12px;
+    color:var(--ink-soft);
+    background:var(--paper-dim);
+    border-radius:6px;
+    padding:8px 10px;
+    margin-bottom:10px;
+  }
+  .status-row{
+    display:flex;
+    align-items:center;
+    gap:8px;
+    margin-top:6px;
+    flex-wrap:wrap;
+  }
+  .status-row select{
+    font-family:'IBM Plex Mono',monospace;
+    font-size:12px;
+    padding:7px 9px;
+    border-radius:6px;
+    border:1px solid var(--line);
+    background:#fff;
+  }
+  .saved-flag{
+    font-size:11px;
+    color:var(--sage);
+    font-family:'IBM Plex Mono',monospace;
+    opacity:0;
+    transition:opacity .3s;
+  }
+  .saved-flag.show{opacity:1;}
+
+  .pdfbtn{
+    font-family:'IBM Plex Mono',monospace;
+    font-size:11px;
+    text-transform:uppercase;
+    letter-spacing:.04em;
+    background:var(--ink);
+    color:var(--paper);
+    border:none;
+    border-radius:5px;
+    padding:7px 10px;
+    cursor:pointer;
+    white-space:nowrap;
+  }
+  .pdfbtn:disabled{opacity:.55; cursor:wait;}
+
+  .toast{
+    position:fixed;
+    top:20px; left:50%; transform:translateX(-50%);
+    background:var(--ink);
+    color:var(--paper);
+    padding:12px 20px;
+    border-radius:8px;
+    font-family:'IBM Plex Mono',monospace;
+    font-size:13px;
+    z-index:200;
+    box-shadow:0 6px 20px rgba(0,0,0,0.4);
+    opacity:0;
+    pointer-events:none;
+    transition:opacity .25s, transform .25s;
+  }
+  .toast.show{opacity:1; transform:translateX(-50%) translateY(4px);}
+
+  @media (max-width:520px){
+    .summary-row{grid-template-columns:repeat(2,1fr);}
+    .cart-panel{left:20px; right:20px; width:auto;}
+  }
+</style>
+</head>
+<body>
+
+<div class="rail-head">
+  <p class="eyebrow">Wholesale Restock &middot; Order Rail</p>
+  <h1 id="pageTitle">Place a Restock Order</h1>
+  <p id="pageSub">Pick items, set quantities, send it to the kitchen.</p>
+</div>
+
+<div class="tabbar">
+  <button class="tabbtn active" data-view="order">Place Order</button>
+  <button class="tabbtn" data-view="orders">Order Book</button>
+</div>
+
+<div class="stage">
+
+  <!-- ORDER PLACEMENT VIEW -->
+  <div id="view-order">
+    <div class="clip-row" id="custRow"></div>
+
+    <div class="searchwrap">
+      <span class="ico">&#128269;</span>
+      <input type="text" id="searchBox" placeholder="Search item name, e.g. fish sauce, red curry, cabbage...">
+    </div>
+
+    <div class="group-toggle" id="groupToggle">
+      <span class="gt-label">Group by</span>
+      <button class="gtbtn active" data-mode="category">📁 Category / หมวดหมู่</button>
+      <button class="gtbtn" data-mode="supplier">🚚 Supplier / ซัพพลายเออร์</button>
+    </div>
+
+    <div class="custom-item-box">
+      <div class="custom-item-head">Can't find it? Type it in <span class="cnt">/ ไม่มีในรายการ พิมพ์เองได้</span></div>
+      <div class="custom-item-row">
+        <input type="text" id="customName" class="custom-name" placeholder="Item name / ชื่อสินค้า">
+        <input type="text" id="customUnit" class="custom-unit" placeholder="Unit / หน่วย (e.g. kg, pack)">
+        <input type="number" id="customQty" class="custom-qty" min="0.1" step="0.1" value="1" placeholder="Qty">
+        <button class="addbtn custom-add" id="customAddBtn">Add</button>
+      </div>
+    </div>
+
+    <div id="catalog"></div>
+  </div>
+
+  <!-- ORDER BOOK / ADMIN VIEW -->
+  <div id="view-orders" style="display:none;">
+    <div class="summary-row" id="summaryRow"></div>
+    <div class="filter-row">
+      <select id="custFilter"><option value="">All customers</option></select>
+      <select id="statusFilter">
+        <option value="">All statuses</option>
+        <option value="Pending">Pending</option>
+        <option value="Packed">Packed</option>
+        <option value="Shipped">Shipped</option>
+        <option value="Delivered">Delivered</option>
+        <option value="Cancelled">Cancelled</option>
+      </select>
+    </div>
+    <div id="ordersList"></div>
+  </div>
+
+</div>
+
+<button class="cart-fab" id="cartFab">
+  &#128722; Cart <span class="badge" id="cartCount">0</span>
+</button>
+
+<div class="cart-panel" id="cartPanel">
+  <div class="cart-head">
+    <h3 id="cartCustLabel">Cart</h3>
+    <button class="closex" id="cartClose">&times;</button>
+  </div>
+  <div class="cart-items" id="cartItems"></div>
+  <div class="cart-foot">
+    <textarea class="cart-note" id="orderNote" placeholder="Note for this order (optional)"></textarea>
+    <button class="submitbtn" id="submitOrder">Send Order</button>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const PRODUCTS = [{"no": 1, "name": "All-Purpose Stir-Fry Sauce ซอสผัดอเนกประสงค์", "channel": "Yakyim Thai Kitchen (M) SDN BHD", "unit": "Kilogram"}, {"no": 2, "name": "Baked Shrimp Vermicelli Sauce ซอสกุ้งอบวุ้นเส้น", "channel": "Yakyim Thai Kitchen (M) SDN BHD", "unit": "Kilogram"}, {"no": 3, "name": "Clear Tom Yum Soup Sauce ต้มยำน้ำใส", "channel": "Yakyim Thai Kitchen (M) SDN BHD", "unit": "Kilogram"}, {"no": 4, "name": "Fermented Fish Papaya Salad Sauce ซอสส้มตำปลาร้า", "channel": "Yakyim Thai Kitchen (M) SDN BHD", "unit": "Kilogram"}, {"no": 5, "name": "Fish with Herbs Sauce ซอสปลาทอดสมุนไพร", "channel": "Yakyim Thai Kitchen (M) SDN BHD", "unit": "Kilogram"}, {"no": 6, "name": "Fried Rice Seasoning Powder ผงผัดข้าว", "channel": "Yakyim Thai Kitchen (M) SDN BHD", "unit": "Kilogram"}, {"no": 7, "name": "Green Curry Sauce ซอสแกงเขียวหวาน", "channel": "Yakyim Thai Kitchen (M) SDN BHD", "unit": "Kilogram"}, {"no": 8, "name": "Grilled Pork Neck Sauce ซอสคอหมูย่าง", "channel": "Yakyim Thai Kitchen (M) SDN BHD", "unit": "Kilogram"}, {"no": 9, "name": "Pad Thai Sauce ซอสผัดไทย", "channel": "Yakyim Thai Kitchen (M) SDN BHD", "unit": "Kilogram"}, {"no": 10, "name": "Panang Curry Sauce ซอสพะแนง", "channel": "Yakyim Thai Kitchen (M) SDN BHD", "unit": "Kilogram"}, {"no": 11, "name": "Pandan Chicken Marinade Sauce ซอสหมักไก่ใบเตย", "channel": "Yakyim Thai Kitchen (M) SDN BHD", "unit": "Kilogram"}, {"no": 12, "name": "Papaya Salad Sauce ซอสส้มตำไทย", "channel": "Yakyim Thai Kitchen (M) SDN BHD", "unit": "Kilogram"}, {"no": 13, "name": "Red Tom Yum Soup Sauce ต้มยำน้ำข้น", "channel": "Yakyim Thai Kitchen (M) SDN BHD", "unit": "Kilogram"}, {"no": 14, "name": "Shrimp Donut ทอดมันกุ้ง", "channel": "Yakyim Thai Kitchen (M) SDN BHD", "unit": "Kilogram"}, {"no": 15, "name": "Shrimp Paste Rice Sauce ซอสข้าวคลุกกะปิ", "channel": "Yakyim Thai Kitchen (M) SDN BHD", "unit": "Kilogram"}, {"no": 16, "name": "Sour Curry Sauce ซอสแกงส้ม", "channel": "Yakyim Thai Kitchen (M) SDN BHD", "unit": "Kilogram"}, {"no": 17, "name": "Spicy Thai Salad Sauce ซอสยำ", "channel": "Yakyim Thai Kitchen (M) SDN BHD", "unit": "Kilogram"}, {"no": 18, "name": "Salted egg sauce ซอสไข่เค็ม", "channel": "Yakyim Thai Kitchen (M) SDN BHD", "unit": "Kilogram"}, {"no": 19, "name": "Chu Chee Curry Sauce ซอสฉู่ฉี่", "channel": "Yakyim Thai Kitchen (M) SDN BHD", "unit": "Kilogram"}, {"no": 20, "name": "100 Plus", "channel": "Amthai", "unit": "Can"}, {"no": 21, "name": "Ajinomoto MSG", "channel": "Amthai", "unit": "Pack"}, {"no": 22, "name": "Aroi-D Coconut Milk 1000ml", "channel": "Amthai", "unit": "Bottle"}, {"no": 23, "name": "Aroi-D Coconut Milk 250ml", "channel": "Amthai", "unit": "Bottle"}, {"no": 24, "name": "Bihoon traditional", "channel": "Amthai", "unit": "Pack"}, {"no": 25, "name": "Black Pepper", "channel": "Amthai", "unit": "Kilogram"}, {"no": 26, "name": "Boat Noodle", "channel": "Amthai", "unit": "Pack"}, {"no": 27, "name": "Bread Crumbs kruawanthip 1kg", "channel": "Amthai", "unit": "Pack"}, {"no": 28, "name": "Brown Sugar", "channel": "Amthai", "unit": "Kilogram"}, {"no": 29, "name": "Cashew Nuts", "channel": "Amthai", "unit": "Kilogram"}, {"no": 30, "name": "Chang Beer", "channel": "Amthai", "unit": "Bottle"}, {"no": 31, "name": "Cha Tra Mue Green Tea", "channel": "Amthai", "unit": "Pack"}, {"no": 32, "name": "Cha Tra Mue Red Tea", "channel": "Amthai", "unit": "Pack"}, {"no": 33, "name": "Cha Tra Mue Thai Coffee", "channel": "Amthai", "unit": "Pack"}, {"no": 34, "name": "Chicken Floss 500.g", "channel": "Amthai", "unit": "Pack"}, {"no": 35, "name": "Chicken Seasoning Powder", "channel": "Amthai", "unit": "Pack"}, {"no": 36, "name": "Chili Flakes 500 g", "channel": "Amthai", "unit": "Pack"}, {"no": 37, "name": "Chili Oil", "channel": "Amthai", "unit": "Bottle"}, {"no": 38, "name": "Chili Paste 1kg", "channel": "Amthai", "unit": "Pack"}, {"no": 39, "name": "Chili Sauce", "channel": "Amthai", "unit": "Liter"}, {"no": 40, "name": "Chinese Cooking Wine", "channel": "Amthai", "unit": "Bottle"}, {"no": 41, "name": "Chinese Five Spice Powder", "channel": "Amthai", "unit": "Bottle"}, {"no": 42, "name": "Classic ground chili & sugar 5gm x 50", "channel": "Amthai", "unit": "Pack"}, {"no": 43, "name": "Coca-Cola", "channel": "Amthai", "unit": "Can"}, {"no": 44, "name": "Coconut Milk Scented Candle", "channel": "Amthai", "unit": "Kilogram"}, {"no": 45, "name": "Coffee Mate", "channel": "Amthai", "unit": "Pack"}, {"no": 46, "name": "Crispy Anchovies", "channel": "Amthai", "unit": "Kilogram"}, {"no": 47, "name": "Curry Powder", "channel": "Amthai", "unit": "Pack"}, {"no": 48, "name": "Dark Soy Sauce", "channel": "Amthai", "unit": "Bottle"}, {"no": 49, "name": "Distilled Vinegar", "channel": "Amthai", "unit": "Liter"}, {"no": 50, "name": "Dried Chili", "channel": "Amthai", "unit": "Kilogram"}, {"no": 51, "name": "Dried Shrimp", "channel": "Amthai", "unit": "Kilogram"}, {"no": 52, "name": "Evaporated Creamer", "channel": "Amthai", "unit": "Can"}, {"no": 53, "name": "Fanta Orange", "channel": "Amthai", "unit": "Can"}, {"no": 54, "name": "FF instant noodle", "channel": "Amthai", "unit": "Pack"}, {"no": 55, "name": "Fish sauce 4500ml", "channel": "Amthai", "unit": "Liter"}, {"no": 56, "name": "Fish sauce 700ml", "channel": "Amthai", "unit": "Bottle"}, {"no": 57, "name": "Fried Garlic 500 g", "channel": "Amthai", "unit": "Pack"}, {"no": 58, "name": "Fried Shallots", "channel": "Amthai", "unit": "Kilogram"}, {"no": 59, "name": "Glass Noodles", "channel": "Amthai", "unit": "Pack"}, {"no": 60, "name": "Ground White Pepper", "channel": "Amthai", "unit": "Bottle"}, {"no": 61, "name": "Hale's Blue Boy Red Syrup", "channel": "Amthai", "unit": "Bottle"}, {"no": 62, "name": "Hongthai", "channel": "Amthai", "unit": "Piece"}, {"no": 63, "name": "Iodised Vacuum Salt", "channel": "Amthai", "unit": "Pack"}, {"no": 64, "name": "Kara Coconut Milk 1000ml", "channel": "Amthai", "unit": "Bottle"}, {"no": 65, "name": "Kara Coconut Milk 100ml", "channel": "Amthai", "unit": "Bottle"}, {"no": 66, "name": "Khanom Jeen", "channel": "Amthai", "unit": "Pack"}, {"no": 67, "name": "Ladna Noodles", "channel": "Amthai", "unit": "Kilogram"}, {"no": 68, "name": "Lime Juice", "channel": "Amthai", "unit": "Bottle"}, {"no": 69, "name": "Lime Powder", "channel": "Amthai", "unit": "Pack"}, {"no": 70, "name": "Longan", "channel": "Amthai", "unit": "Kilogram"}, {"no": 71, "name": "Mineral Water", "channel": "Amthai", "unit": "Bottle"}, {"no": 72, "name": "Mongkornbin Thai Coffee", "channel": "Amthai", "unit": "Pack"}, {"no": 73, "name": "Mongkornbin Thai Red Tea", "channel": "Amthai", "unit": "Pack"}, {"no": 74, "name": "Oyster Sauce", "channel": "Amthai", "unit": "Liter"}, {"no": 75, "name": "Pad Thai Noodles", "channel": "Amthai", "unit": "Kilogram"}, {"no": 76, "name": "Palm Sugar", "channel": "Amthai", "unit": "Pack"}, {"no": 77, "name": "Pati Sup (Five Spice Pack)", "channel": "Amthai", "unit": "Pack"}, {"no": 78, "name": "Peanuts", "channel": "Amthai", "unit": "Kilogram"}, {"no": 79, "name": "PKT เเม่เหรียญ", "channel": "Amthai", "unit": "Bottle"}, {"no": 80, "name": "PKT เเม่่อิพิม", "channel": "Amthai", "unit": "Bottle"}, {"no": 81, "name": "Raisins 500g", "channel": "Amthai", "unit": "Pack"}, {"no": 82, "name": "Rai Thip Sticky Rice", "channel": "Amthai", "unit": "Kilogram"}, {"no": 83, "name": "Rock Sugar", "channel": "Amthai", "unit": "Pack"}, {"no": 84, "name": "Rubbie color", "channel": "Amthai", "unit": "Bottle"}, {"no": 85, "name": "Sesame Oil", "channel": "Amthai", "unit": "Bottle"}, {"no": 86, "name": "Shrimp Paste", "channel": "Amthai", "unit": "Bottle"}, {"no": 87, "name": "Singha Beer", "channel": "Amthai", "unit": "Bottle"}, {"no": 88, "name": "Singha Lemon Soda", "channel": "Amthai", "unit": "Can"}, {"no": 89, "name": "Singha Soda", "channel": "Amthai", "unit": "Bottle"}, {"no": 90, "name": "Soy Seasoning Sauce ภูเขาทอง", "channel": "Amthai", "unit": "Liter"}, {"no": 91, "name": "Sprite", "channel": "Amthai", "unit": "Can"}, {"no": 92, "name": "Spy Classic", "channel": "Amthai", "unit": "Bottle"}, {"no": 93, "name": "Spy Red", "channel": "Amthai", "unit": "Bottle"}, {"no": 94, "name": "Sweet Chili Sauce", "channel": "Amthai", "unit": "Liter"}, {"no": 95, "name": "Sweetened Condensed Creamer", "channel": "Amthai", "unit": "Can"}, {"no": 96, "name": "Sweet & Sour Plum Sauce", "channel": "Amthai", "unit": "Bottle"}, {"no": 97, "name": "Tamarind Sauce", "channel": "Amthai", "unit": "Pack"}, {"no": 98, "name": "Tapioca Starch", "channel": "Amthai", "unit": "Kilogram"}, {"no": 99, "name": "Tempura Flour kruawanthip", "channel": "Amthai", "unit": "Pack"}, {"no": 100, "name": "Thai Rice Noodles", "channel": "Amthai", "unit": "Kilogram"}, {"no": 101, "name": "Thin Soy Sauce เด็กสมบูรณ์", "channel": "Amthai", "unit": "Liter"}, {"no": 102, "name": "Tomato Ketchup", "channel": "Amthai", "unit": "Liter"}, {"no": 103, "name": "White Pepper", "channel": "Amthai", "unit": "Kilogram"}, {"no": 104, "name": "White Sugar", "channel": "Amthai", "unit": "Pack"}, {"no": 105, "name": "water", "channel": "Other / Uncategorized", "unit": "Liter"}, {"no": 106, "name": "Take way cup", "channel": "Other / Uncategorized", "unit": "Piece"}, {"no": 107, "name": "Vacuum seal bags", "channel": "Shopee", "unit": "Piece"}, {"no": 108, "name": "Kangkung / Water Spinach (per kg)", "channel": "The sun vegetable", "unit": "Kilogram"}, {"no": 109, "name": "Local Kai Lan", "channel": "The sun vegetable", "unit": "Kilogram"}, {"no": 110, "name": "HK Baby Choy Sum", "channel": "The sun vegetable", "unit": "Kilogram"}, {"no": 111, "name": "Round Cabbage", "channel": "The sun vegetable", "unit": "Kilogram"}, {"no": 112, "name": "Cabbage (per kg)", "channel": "The sun vegetable", "unit": "Kilogram"}, {"no": 113, "name": "Carrot", "channel": "The sun vegetable", "unit": "Kilogram"}, {"no": 114, "name": "Tomato (per kg)", "channel": "The sun vegetable", "unit": "Kilogram"}, {"no": 115, "name": "Garlic (per kg)", "channel": "The sun vegetable", "unit": "Kilogram"}, {"no": 116, "name": "Lime leaf", "channel": "The sun vegetable", "unit": "Kilogram"}, {"no": 117, "name": "Banana leaf", "channel": "The sun vegetable", "unit": "Kilogram"}, {"no": 118, "name": "Lemongrass", "channel": "The sun vegetable", "unit": "Kilogram"}, {"no": 119, "name": "Coriander (per kg)", "channel": "The sun vegetable", "unit": "Kilogram"}, {"no": 120, "name": "Long Bean (per kg)", "channel": "The sun vegetable", "unit": "Kilogram"}, {"no": 121, "name": "Lime (per kg)", "channel": "The sun vegetable", "unit": "Kilogram"}, {"no": 122, "name": "Cauliflower", "channel": "The sun vegetable", "unit": "Kilogram"}, {"no": 123, "name": "Broccoli", "channel": "The sun vegetable", "unit": "Kilogram"}, {"no": 124, "name": "Red chili padi", "channel": "The sun vegetable", "unit": "Kilogram"}, {"no": 125, "name": "Green chili padi", "channel": "The sun vegetable", "unit": "Kilogram"}, {"no": 126, "name": "Red chili BIG", "channel": "The sun vegetable", "unit": "Kilogram"}, {"no": 127, "name": "Celery leaf", "channel": "The sun vegetable", "unit": "Kilogram"}, {"no": 128, "name": "Bean Sprout", "channel": "The sun vegetable", "unit": "Kilogram"}, {"no": 129, "name": "Galangal", "channel": "The sun vegetable", "unit": "Kilogram"}, {"no": 130, "name": "Oyster Mushroom (per pack)", "channel": "The sun vegetable", "unit": "Kilogram"}, {"no": 131, "name": "Spring onion", "channel": "The sun vegetable", "unit": "Kilogram"}, {"no": 132, "name": "Yellow onion", "channel": "The sun vegetable", "unit": "Kilogram"}, {"no": 133, "name": "Red onions", "channel": "The sun vegetable", "unit": "Kilogram"}, {"no": 134, "name": "C. Lettuce", "channel": "The sun vegetable", "unit": "Kilogram"}, {"no": 135, "name": "Baku", "channel": "The sun vegetable", "unit": "Kilogram"}, {"no": 136, "name": "sengkuang", "channel": "The sun vegetable", "unit": "Kilogram"}, {"no": 137, "name": "Cucumber (per kg)", "channel": "The sun vegetable", "unit": "Kilogram"}, {"no": 138, "name": "Pandan leaf", "channel": "The sun vegetable", "unit": "Kilogram"}, {"no": 139, "name": "Bell peppers", "channel": "The sun vegetable", "unit": "Kilogram"}, {"no": 140, "name": "Chives", "channel": "The sun vegetable", "unit": "Kilogram"}, {"no": 141, "name": "sawtooth", "channel": "Bestthai", "unit": "Kilogram"}, {"no": 142, "name": "BB chicken ball", "channel": "Bestthai", "unit": "Kilogram"}, {"no": 143, "name": "chicken feet", "channel": "Bestthai", "unit": "Kilogram"}, {"no": 144, "name": "moo ping", "channel": "Bestthai", "unit": "Packet"}, {"no": 145, "name": "tiger brand rice noodle", "channel": "Bestthai", "unit": "Kilogram"}, {"no": 146, "name": "tiger brand pad thai noodle", "channel": "Bestthai", "unit": "Kilogram"}, {"no": 147, "name": "tiger brand ladna noodle", "channel": "Bestthai", "unit": "Kilogram"}, {"no": 148, "name": "green curry paste", "channel": "Bestthai", "unit": "Kilogram"}, {"no": 149, "name": "red curry paste", "channel": "Bestthai", "unit": "Kilogram"}, {"no": 150, "name": "spicy curry paste", "channel": "Bestthai", "unit": "Kilogram"}, {"no": 151, "name": "mango", "channel": "Bestthai", "unit": "Kilogram"}, {"no": 152, "name": "round binjal", "channel": "Bestthai", "unit": "Kilogram"}, {"no": 153, "name": "Man a fish cake", "channel": "Bestthai", "unit": "Pack"}, {"no": 154, "name": "Papaya", "channel": "Bestthai", "unit": "Kilogram"}, {"no": 155, "name": "Salted fish", "channel": "Bestthai", "unit": "Kilogram"}, {"no": 156, "name": "Kachai", "channel": "Bestthai", "unit": "Kilogram"}, {"no": 157, "name": "Oil", "channel": "Other / Uncategorized", "unit": "Liter"}, {"no": 158, "name": "Tiger prawn 20-24/kg", "channel": "AH chai Seafood / RM", "unit": "Kilogram"}, {"no": 159, "name": "Siakap  (700-900 g)", "channel": "AH chai Seafood / RM", "unit": "Kilogram"}, {"no": 160, "name": "Siakap 4-5 kg", "channel": "AH chai Seafood / RM", "unit": "Kilogram"}, {"no": 161, "name": "Cuttlefish", "channel": "AH chai Seafood / RM", "unit": "Kilogram"}, {"no": 162, "name": "Sand  fish 35-38pcs/kg", "channel": "AH chai Seafood / RM", "unit": "Kilogram"}, {"no": 163, "name": "White prawn 32/35 (Tomyam size)", "channel": "AH chai Seafood / RM", "unit": "Kilogram"}, {"no": 164, "name": "White prawn 40/50 ( Omelette size)", "channel": "AH chai Seafood / RM", "unit": "Kilogram"}, {"no": 165, "name": "Tumeric Powder", "channel": "Other / Uncategorized", "unit": "Packet"}, {"no": 166, "name": "Pork slice", "channel": "CB", "unit": "Kilogram"}, {"no": 167, "name": "Pork shoulder", "channel": "CB", "unit": "Kilogram"}, {"no": 168, "name": "Minced Pork", "channel": "CB", "unit": "Kilogram"}, {"no": 169, "name": "Pork legs", "channel": "CB", "unit": "Kilogram"}, {"no": 170, "name": "PTDO71/90", "channel": "CB", "unit": "Kilogram"}, {"no": 171, "name": "Chicken Chop", "channel": "Other / Uncategorized", "unit": "Kilogram"}, {"no": 172, "name": "Chicken  Breast", "channel": "Other / Uncategorized", "unit": "Unit"}, {"no": 173, "name": "Salted egg", "channel": "CB", "unit": "Pack"}, {"no": 174, "name": "Plastic cup SC25", "channel": "Woo Enterreise", "unit": "Piece"}, {"no": 175, "name": "Plastic cup T4", "channel": "Woo Enterreise", "unit": "Unit"}, {"no": 176, "name": "Pop-up tissue 2 layer", "channel": "Woo Enterreise", "unit": "Unit"}, {"no": 177, "name": "Straw", "channel": "Woo Enterreise", "unit": "Unit"}, {"no": 178, "name": "Singlet bag 43×45.7cm (Orange  color )", "channel": "Woo Enterreise", "unit": "Unit"}, {"no": 179, "name": "Singlet bag  JC28", "channel": "Woo Enterreise", "unit": "Unit"}, {"no": 180, "name": "Round container T12", "channel": "Woo Enterreise", "unit": "Unit"}, {"no": 181, "name": "Round container T16", "channel": "Woo Enterreise", "unit": "Unit"}, {"no": 182, "name": "Round container T20", "channel": "Woo Enterreise", "unit": "Unit"}, {"no": 183, "name": "Single container 750", "channel": "Woo Enterreise", "unit": "Piece"}, {"no": 184, "name": "Single container 600", "channel": "Woo Enterreise", "unit": "Unit"}, {"no": 185, "name": "plastic bag for take away cup", "channel": "Woo Enterreise", "unit": "Pack"}, {"no": 186, "name": "Wrap 450 18in", "channel": "Woo Enterreise", "unit": "Roll"}, {"no": 187, "name": "HM plastic bag 10*15", "channel": "Woo Enterreise", "unit": "Pack"}, {"no": 188, "name": "HM plastic bag 6*9", "channel": "Woo Enterreise", "unit": "Pack"}, {"no": 189, "name": "HM plastic bag 5*8", "channel": "Woo Enterreise", "unit": "Pack"}, {"no": 190, "name": "HM plastic bag 7*10", "channel": "Woo Enterreise", "unit": "Pack"}, {"no": 191, "name": "Single container 1500", "channel": "Woo Enterreise", "unit": "Unit"}, {"no": 192, "name": "Double containar 750 (half half size )", "channel": "Woo Enterreise", "unit": "Unit"}, {"no": 193, "name": "Wrap 300", "channel": "Woo Enterreise", "unit": "Unit"}, {"no": 194, "name": "Round container 1,000", "channel": "Woo Enterreise", "unit": "Unit"}, {"no": 195, "name": "rubber band", "channel": "Woo Enterreise", "unit": "Unit"}, {"no": 196, "name": "Fork", "channel": "Woo Enterreise", "unit": "Unit"}, {"no": 197, "name": "Single container 1500", "channel": "Woo Enterreise", "unit": "Unit"}, {"no": 198, "name": "Toothpick", "channel": "Woo Enterreise", "unit": "Unit"}, {"no": 199, "name": "spoon", "channel": "Woo Enterreise", "unit": "Unit"}, {"no": 200, "name": "Rubberband", "channel": "Woo Enterreise", "unit": "Kilogram"}, {"no": 201, "name": "Tamarid Sauce ซอสมะขาม", "channel": "Yakyim Thai Kitchen (M) SDN BHD", "unit": "Kilogram"}, {"no": 202, "name": "MARIGOLD Evaporated Creamer นมข้นจืด", "channel": "Marigold", "unit": "CTN"}, {"no": 203, "name": "Marigold sweetened condensed milk นมข้นหวาน", "channel": "Marigold", "unit": "CTN"}, {"no": 204, "name": "Thai 1Milk tea D1", "channel": "Yakyim Thai Kitchen (M) SDN BHD", "unit": "Set"}, {"no": 205, "name": "Thai green tea D2", "channel": "Yakyim Thai Kitchen (M) SDN BHD", "unit": "Set"}, {"no": 206, "name": "Thai coffee D4", "channel": "Yakyim Thai Kitchen (M) SDN BHD", "unit": "Set"}, {"no": 207, "name": "Base Thai coffee D6", "channel": "Yakyim Thai Kitchen (M) SDN BHD", "unit": "Unit"}, {"no": 208, "name": "Base Thai milk tea D1", "channel": "Yakyim Thai Kitchen (M) SDN BHD", "unit": "Set"}, {"no": 209, "name": "Base Thai green tea D2", "channel": "Yakyim Thai Kitchen (M) SDN BHD", "unit": "Set"}, {"no": 210, "name": "Thai black tea D09", "channel": "Yakyim Thai Kitchen (M) SDN BHD", "unit": "Set"}, {"no": 211, "name": "Customer rice", "channel": "Yakyim Thai Kitchen (M) SDN BHD", "unit": "Pack"}, {"no": 212, "name": "Kapro", "channel": "Yakyim Thai Kitchen (M) SDN BHD", "unit": "Kilogram"}, {"no": 213, "name": "Holy Basil", "channel": "Yakyim Thai Kitchen (M) SDN BHD", "unit": "Kilogram"}, {"no": 214, "name": "Hot cup", "channel": "Yakyim Thai Kitchen (M) SDN BHD", "unit": "Unit"}, {"no": 215, "name": "Tissue toilet", "channel": "Yakyim Thai Kitchen (M) SDN BHD", "unit": "Unit"}, {"no": 216, "name": "Garbage bag (S)", "channel": "DIY", "unit": "Pack"}, {"no": 217, "name": "Garbage bag (M)", "channel": "DIY", "unit": "Pack"}, {"no": 218, "name": "Garbage bag (L)", "channel": "DIY", "unit": "Pack"}, {"no": 219, "name": "Garbage bag (XL)", "channel": "DIY", "unit": "Pack"}, {"no": 220, "name": "Clear gloves", "channel": "DIY", "unit": "Pack"}, {"no": 221, "name": "Black gloves", "channel": "DIY", "unit": "Pack"}, {"no": 222, "name": "Gula Melaka", "channel": "Star Grocer", "unit": "Pack"}, {"no": 223, "name": "Jackfruit", "channel": "Star Grocer", "unit": "Pack"}, {"no": 224, "name": "Olil 5 kg", "channel": "Star Grocer", "unit": "Bottle"}, {"no": 225, "name": "Curry leaves ใบกะหรี่", "channel": "Star Grocer", "unit": "Pack"}, {"no": 226, "name": "Ginger ขิง", "channel": "Star Grocer", "unit": "Pack"}, {"no": 227, "name": "Snow peas ถั่วลันเตา", "channel": "Star Grocer", "unit": "Pack"}, {"no": 228, "name": "Fish cake ปลาเส้น", "channel": "Star Grocer", "unit": "Pack"}, {"no": 229, "name": "Egg tofu เต้าหู้ไข่", "channel": "Star Grocer", "unit": "Pack"}, {"no": 230, "name": "Grass jelly เฉาก๊วย", "channel": "Star Grocer", "unit": "Pack"}, {"no": 231, "name": "Mixed vegetables for fried rice", "channel": "Star Grocer", "unit": "Pack"}, {"no": 232, "name": "Spring roll wrappers Small แผ่นปอเปี๊ยะเล็ก", "channel": "Star Grocer", "unit": "Pack"}, {"no": 233, "name": "Spring roll wrappers  Big แผ่นปอเปี๊ยะ ใหญ่", "channel": "Star Grocer", "unit": "Pack"}, {"no": 234, "name": "Ripe mango มะม่วงสุก", "channel": "Star Grocer", "unit": "Kilogram"}, {"no": 235, "name": "Sunkist orange ส้มซันควิสต์", "channel": "Star Grocer", "unit": "Pack"}, {"no": 236, "name": "Pineapple สับปะรด", "channel": "Star Grocer", "unit": "Piece"}, {"no": 237, "name": "Chinese tea ชาจีน", "channel": "Star Grocer", "unit": "Pack"}, {"no": 238, "name": "Kitchen tissu", "channel": "Star Grocer", "unit": "Pack"}, {"no": 239, "name": "detergent ผงซักฟอก", "channel": "Star Grocer", "unit": "Pack"}, {"no": 240, "name": "Stain remover spray สเปรย์ขจัดคราบ", "channel": "Star Grocer", "unit": "Bottle"}, {"no": 241, "name": "Glutinous rice flour แป้งข้าวเหนียว", "channel": "Star Grocer", "unit": "Kilogram"}, {"no": 242, "name": "Gas lighter small", "channel": "DIY", "unit": "Unit"}, {"no": 243, "name": "Gas lighter long", "channel": "DIY", "unit": "Unit"}, {"no": 244, "name": "Orange bathroom cleaner", "channel": "Star Grocer", "unit": "Bottle"}, {"no": 245, "name": "Milk for drink นมตีฟอง", "channel": "Star Grocer", "unit": "Box"}]
+;
+
+const CUSTOMERS = ["Yakyim 1", "YYKJ", "YakyimLite"];
+
+// Units sold by weight/volume can be ordered in fractional amounts (e.g. 0.4 kg of vegetables)
+const DECIMAL_UNITS = ["Kilogram", "Liter"];
+
+// ---- category classification (by product "no") ----
+const CATEGORY_ORDER = [
+  "Fresh Vegetables & Herbs",
+  "Fresh Fruits",
+  "Meat & Poultry",
+  "Seafood",
+  "Sauces, Curries & Seasonings",
+  "Rice, Noodles & Dry Goods",
+  "Dairy & Eggs",
+  "Beverages",
+  "Packaging & Disposables",
+  "Cleaning & Household",
+  "Other"
+];
+
+const CATEGORY_MAP = {};
+(function buildCategoryMap(){
+  const S = "Sauces, Curries & Seasonings", N = "Rice, Noodles & Dry Goods", B = "Beverages",
+        V = "Fresh Vegetables & Herbs", F = "Fresh Fruits", M = "Meat & Poultry", SF = "Seafood",
+        D = "Dairy & Eggs", P = "Packaging & Disposables", C = "Cleaning & Household", O = "Other";
+
+  for(let i=1;i<=19;i++) CATEGORY_MAP[i] = S;           // Yakyim sauces
+  Object.assign(CATEGORY_MAP, {
+    20:B, 21:S, 22:S, 23:S, 24:N, 25:S, 26:N, 27:N, 28:S, 29:N,
+    30:B, 31:B, 32:B, 33:B, 34:M, 35:S, 36:S, 37:S, 38:S, 39:S,
+    40:S, 41:S, 42:S, 43:B, 44:O, 45:B, 46:SF, 47:S, 48:S, 49:S,
+    50:S, 51:SF, 52:D, 53:B, 54:N, 55:S, 56:S, 57:S, 58:S, 59:N,
+    60:S, 61:B, 62:B, 63:S, 64:S, 65:S, 66:N, 67:N, 68:S, 69:S,
+    70:F, 71:B, 72:B, 73:B, 74:S, 75:N, 76:S, 77:S, 78:N, 79:S,
+    80:S, 81:N, 82:N, 83:S, 84:S, 85:S, 86:S, 87:B, 88:B, 89:B,
+    90:S, 91:B, 92:B, 93:B, 94:S, 95:D, 96:S, 97:S, 98:N, 99:N,
+    100:N, 101:S, 102:S, 103:S, 104:S,
+    105:B, 106:P, 107:P
+  });
+  for(let i=108;i<=140;i++) CATEGORY_MAP[i] = V;         // The sun vegetable
+  Object.assign(CATEGORY_MAP, {
+    141:V, 142:M, 143:M, 144:M, 145:N, 146:N, 147:N, 148:S, 149:S, 150:S,
+    151:F, 152:V, 153:SF, 154:F, 155:SF, 156:V, 157:S
+  });
+  for(let i=158;i<=164;i++) CATEGORY_MAP[i] = SF;        // AH chai seafood
+  Object.assign(CATEGORY_MAP, {
+    165:S, 166:M, 167:M, 168:M, 169:M, 170:M, 171:M, 172:M, 173:D
+  });
+  for(let i=174;i<=200;i++) CATEGORY_MAP[i] = P;         // Woo Enterreise
+  Object.assign(CATEGORY_MAP, {
+    201:S, 202:D, 203:D,
+    204:B, 205:B, 206:B, 207:B, 208:B, 209:B, 210:B,
+    211:N, 212:V, 213:V, 214:P, 215:C
+  });
+  for(let i=216;i<=221;i++) CATEGORY_MAP[i] = C;         // DIY
+  Object.assign(CATEGORY_MAP, {
+    222:S, 223:F, 224:S, 225:V, 226:V, 227:V, 228:SF, 229:D, 230:N,
+    231:V, 232:N, 233:N, 234:F, 235:F, 236:F, 237:B, 238:C, 239:C,
+    240:C, 241:N, 242:C, 243:C, 244:C, 245:B
+  });
+})();
+
+function getCategory(product){
+  return CATEGORY_MAP[product.no] || "Other";
+}
+
+// ================= FIREBASE SETUP =================
+// 1) Create a project at https://console.firebase.google.com
+// 2) Build a Web App inside it, enable "Firestore Database" (start in test mode, then lock down with rules below)
+// 3) Paste the config object it gives you here, replacing the placeholder values.
+const firebaseConfig = {
+  apiKey: "AIzaSyAPpB0AlB7nvGN55rBtAXRPYHWCMT1zrYg",
+  authDomain: "yakyimthai-retail.firebaseapp.com",
+  projectId: "yakyimthai-retail",
+  storageBucket: "yakyimthai-retail.firebasestorage.app",
+  messagingSenderId: "669597533383",
+  appId: "1:669597533383:web:b7659f04ef3c988f182ae2",
+  measurementId: "G-354ZHNLXRG"
+};
+
+const FIREBASE_CONFIGURED = firebaseConfig.projectId !== "YOUR_PROJECT_ID";
+let db = null;
+if(FIREBASE_CONFIGURED){
+  firebase.initializeApp(firebaseConfig);
+  db = firebase.firestore();
+} else {
+  console.warn("Firebase is not configured yet — orders will not be saved. Fill in firebaseConfig at the top of the script.");
+}
+// ====================================================
+
+function formatQty(n){
+  const num = Math.round(parseFloat(n) * 100) / 100;
+  // show up to 2 decimals, trimming trailing zeros (but keep whole numbers clean)
+  return (Math.round(num * 100) / 100).toString();
+}
+
+let activeCustomer = CUSTOMERS[0];
+let cart = {}; // { "<customer>": { no: {no,name,unit,qty} } }
+CUSTOMERS.forEach(c => cart[c] = {});
+
+let currentView = 'order';
+let groupMode = 'category'; // 'category' | 'supplier'
+let orders = []; // loaded from storage
+let expandedOrderId = null;
+
+// ---------- helpers ----------
+function toast(msg){
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(()=>t.classList.remove('show'), 2200);
+}
+
+function groupProducts(list, mode){
+  const map = {};
+  list.forEach(p=>{
+    const key = (mode === 'category') ? getCategory(p) : p.channel;
+    if(!map[key]) map[key] = [];
+    map[key].push(p);
+  });
+  return map;
+}
+
+function sortedGroupKeys(groups, mode){
+  const keys = Object.keys(groups);
+  if(mode === 'category'){
+    return keys.sort((a,b)=>{
+      const ia = CATEGORY_ORDER.indexOf(a), ib = CATEGORY_ORDER.indexOf(b);
+      return (ia===-1?999:ia) - (ib===-1?999:ib);
+    });
+  }
+  return keys.sort();
+}
+
+// ---------- customer selector ----------
+function renderCustRow(){
+  const row = document.getElementById('custRow');
+  row.innerHTML = '';
+  CUSTOMERS.forEach(c=>{
+    const el = document.createElement('div');
+    el.className = 'clip' + (c===activeCustomer ? ' active' : '');
+    el.textContent = c;
+    el.onclick = ()=>{ activeCustomer = c; renderCustRow(); renderCart(); toast('Ordering as ' + c); };
+    row.appendChild(el);
+  });
+}
+
+// ---------- catalog ----------
+function renderCatalog(filterText){
+  const catalog = document.getElementById('catalog');
+  catalog.innerHTML = '';
+  const q = (filterText||'').trim().toLowerCase();
+  const filtered = q ? PRODUCTS.filter(p => p.name.toLowerCase().includes(q) || p.channel.toLowerCase().includes(q)) : PRODUCTS;
+
+  if(filtered.length === 0){
+    catalog.innerHTML = '<div class="empty-note">No items match that search.</div>';
+    return;
+  }
+
+  const groups = groupProducts(filtered, groupMode);
+  sortedGroupKeys(groups, groupMode).forEach(groupKey=>{
+    const items = groups[groupKey];
+    const groupEl = document.createElement('div');
+    groupEl.className = 'group';
+    groupEl.innerHTML = `<div class="group-head">${groupKey} <span class="cnt">(${items.length} items)</span></div>`;
+    const listEl = document.createElement('div');
+    listEl.className = 'prod-list';
+
+    items.forEach(p=>{
+      const row = document.createElement('div');
+      row.className = 'prod-row';
+      const allowsDecimal = DECIMAL_UNITS.includes(p.unit);
+      const step = allowsDecimal ? 0.1 : 1;
+      const minQty = allowsDecimal ? 0.1 : 1;
+      const defaultQty = allowsDecimal ? 0.5 : 1;
+      const existingQty = (cart[activeCustomer][p.no] && cart[activeCustomer][p.no].qty) || defaultQty;
+      row.innerHTML = `
+        <div class="prod-name">${p.name}</div>
+        <div class="prod-unit">${p.unit}</div>
+        <div class="qty-ctrl">
+          <button data-act="dec">&minus;</button>
+          <input type="number" step="${step}" min="${minQty}" value="${formatQty(existingQty)}" data-no="${p.no}" class="${allowsDecimal ? 'qty-decimal' : ''}">
+          <button data-act="inc">+</button>
+        </div>
+        <button class="addbtn" data-no="${p.no}">Add</button>
+      `;
+      listEl.appendChild(row);
+
+      const qtyInput = row.querySelector('input');
+      row.querySelector('[data-act="dec"]').onclick = ()=>{
+        qtyInput.value = formatQty(Math.max(minQty, parseFloat(qtyInput.value||defaultQty) - step));
+      };
+      row.querySelector('[data-act="inc"]').onclick = ()=>{
+        qtyInput.value = formatQty(parseFloat(qtyInput.value||defaultQty) + step);
+      };
+      const addBtn = row.querySelector('.addbtn');
+      addBtn.onclick = ()=>{
+        const qty = Math.max(minQty, parseFloat(qtyInput.value||defaultQty));
+        cart[activeCustomer][p.no] = { no:p.no, name:p.name, unit:p.unit, qty, channel:p.channel };
+        addBtn.textContent = 'Added';
+        addBtn.classList.add('added');
+        setTimeout(()=>{ addBtn.textContent='Add'; addBtn.classList.remove('added'); }, 900);
+        renderCart();
+      };
+    });
+
+    groupEl.appendChild(listEl);
+    catalog.appendChild(groupEl);
+  });
+}
+
+// ---------- group-by toggle ----------
+document.querySelectorAll('.gtbtn').forEach(btn=>{
+  btn.onclick = ()=>{
+    document.querySelectorAll('.gtbtn').forEach(b=>b.classList.remove('active'));
+    btn.classList.add('active');
+    groupMode = btn.dataset.mode;
+    renderCatalog(document.getElementById('searchBox').value);
+  };
+});
+
+// ---------- cart ----------
+function cartArray(){
+  return Object.values(cart[activeCustomer]);
+}
+function renderCart(){
+  const items = cartArray();
+  document.getElementById('cartCount').textContent = items.length;
+  document.getElementById('cartCustLabel').textContent = 'Cart — ' + activeCustomer;
+  const wrap = document.getElementById('cartItems');
+  if(items.length === 0){
+    wrap.innerHTML = '<div class="empty-note" style="padding:20px 0;">Cart is empty. Add items from the list.</div>';
+  } else {
+    wrap.innerHTML = '';
+    items.forEach(it=>{
+      const row = document.createElement('div');
+      row.className = 'cart-item';
+      row.innerHTML = `<div class="nm">${it.name}${it.custom ? ' <span class="mono" style="color:var(--amber);font-size:10px;">(custom)</span>' : ''}<br><span class="mono" style="color:var(--ink-soft);font-size:11px;">${it.qty} ${it.unit}</span></div>
+        <button class="rm" data-no="${it.no}">remove</button>`;
+      row.querySelector('.rm').onclick = ()=>{
+        delete cart[activeCustomer][it.no];
+        renderCart();
+        renderCatalog(document.getElementById('searchBox').value);
+      };
+      wrap.appendChild(row);
+    });
+  }
+  document.getElementById('submitOrder').disabled = items.length === 0;
+}
+
+document.getElementById('cartFab').onclick = ()=>{
+  document.getElementById('cartPanel').classList.toggle('open');
+};
+document.getElementById('cartClose').onclick = ()=>{
+  document.getElementById('cartPanel').classList.remove('open');
+};
+
+document.getElementById('searchBox').addEventListener('input', (e)=>{
+  renderCatalog(e.target.value);
+});
+
+// ---------- custom (type-your-own) item ----------
+['customName','customUnit','customQty'].forEach(id=>{
+  document.getElementById(id).addEventListener('keydown', (e)=>{
+    if(e.key === 'Enter'){
+      e.preventDefault();
+      document.getElementById('customAddBtn').click();
+    }
+  });
+});
+document.getElementById('customAddBtn').onclick = ()=>{
+  const nameInput = document.getElementById('customName');
+  const unitInput = document.getElementById('customUnit');
+  const qtyInput = document.getElementById('customQty');
+
+  const name = nameInput.value.trim();
+  if(!name){
+    toast('Type an item name first / กรุณาพิมพ์ชื่อสินค้าก่อน');
+    nameInput.focus();
+    return;
+  }
+  const unit = unitInput.value.trim() || 'Unit';
+  const qty = Math.max(0.1, parseFloat(qtyInput.value || 1));
+  const customKey = 'custom-' + Date.now() + '-' + Math.floor(Math.random()*1000);
+
+  cart[activeCustomer][customKey] = { no: customKey, name: name, unit: unit, qty: qty, custom: true, channel: 'Custom' };
+
+  nameInput.value = '';
+  unitInput.value = '';
+  qtyInput.value = '1';
+  nameInput.focus();
+
+  toast('Added "' + name + '" to cart');
+  renderCart();
+};
+
+// ---------- submit order ----------
+function genOrderId(){
+  return 'ORD-' + Date.now().toString(36).toUpperCase();
+}
+
+document.getElementById('submitOrder').onclick = async ()=>{
+  const items = cartArray();
+  if(items.length === 0) return;
+  const note = document.getElementById('orderNote').value.trim();
+  const order = {
+    id: genOrderId(),
+    customer: activeCustomer,
+    items: items,
+    note: note,
+    status: 'Pending',
+    createdAt: new Date().toISOString()
+  };
+  if(!FIREBASE_CONFIGURED){
+    toast('Firebase ยังไม่ได้ตั้งค่า — ดูคำแนะนำในไฟล์ (firebaseConfig) ก่อนใช้งานจริง');
+    return;
+  }
+  const btn = document.getElementById('submitOrder');
+  btn.disabled = true;
+  btn.textContent = 'Sending...';
+  try{
+    await db.collection('orders').doc(order.id).set(order);
+    cart[activeCustomer] = {};
+    document.getElementById('orderNote').value = '';
+    renderCart();
+    renderCatalog(document.getElementById('searchBox').value);
+    document.getElementById('cartPanel').classList.remove('open');
+    toast('Order ' + order.id + ' sent for ' + order.customer + ' — see Order Book to save as PDF');
+    await loadOrders();
+  }catch(err){
+    console.error(err);
+    toast('Could not send order — try again.');
+  }
+  btn.textContent = 'Send Order';
+  btn.disabled = false;
+};
+
+// ---------- orders / admin ----------
+async function loadOrders(){
+  if(!FIREBASE_CONFIGURED){
+    orders = [];
+    toast('Firebase ยังไม่ได้ตั้งค่า — ดูคำแนะนำในไฟล์ (firebaseConfig)');
+    return;
+  }
+  try{
+    const snap = await db.collection('orders').get();
+    const loaded = snap.docs.map(d => d.data());
+    loaded.sort((a,b)=> new Date(b.createdAt) - new Date(a.createdAt));
+    orders = loaded;
+  }catch(e){
+    console.error('loadOrders failed', e);
+    orders = [];
+    toast('โหลดออเดอร์ไม่สำเร็จ — ตรวจสอบ Firestore rules / config');
+  }
+}
+
+function statusClass(status){
+  return 'st-' + status.toLowerCase();
+}
+function pillClass(status){
+  return 'pill-' + status.toLowerCase();
+}
+
+function renderSummary(){
+  const counts = { Pending:0, Packed:0, Shipped:0, Delivered:0, Cancelled:0 };
+  orders.forEach(o=> { if(counts[o.status] !== undefined) counts[o.status]++; });
+  const row = document.getElementById('summaryRow');
+  row.innerHTML = `
+    <div class="sumcard"><div class="num mono">${orders.length}</div><div class="lbl">Total orders</div></div>
+    <div class="sumcard"><div class="num mono" style="color:var(--amber)">${counts.Pending}</div><div class="lbl">Pending</div></div>
+    <div class="sumcard"><div class="num mono" style="color:#4C7EA8">${counts.Packed}</div><div class="lbl">Packed</div></div>
+    <div class="sumcard"><div class="num mono" style="color:var(--sage)">${counts.Shipped + counts.Delivered}</div><div class="lbl">Shipped+</div></div>
+  `;
+}
+
+function fmtDate(iso){
+  const d = new Date(iso);
+  return d.toLocaleString(undefined, { month:'short', day:'numeric', hour:'2-digit', minute:'2-digit' });
+}
+
+// ---------- PDF export (renders a styled receipt via canvas so Thai text displays correctly) ----------
+async function exportOrderPDF(order){
+  if(!window.html2canvas || !window.jspdf){
+    toast('PDF library still loading — try again in a moment');
+    return;
+  }
+  const bySupplier = {};
+  order.items.forEach(it=>{
+    const key = it.channel || 'Custom';
+    if(!bySupplier[key]) bySupplier[key] = [];
+    bySupplier[key].push(it);
+  });
+
+  const printDiv = document.createElement('div');
+  printDiv.style.cssText = 'position:fixed;left:-9999px;top:0;width:720px;background:#ffffff;padding:36px;font-family:"Work Sans",sans-serif;color:#20302A;';
+  printDiv.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #20302A;padding-bottom:14px;margin-bottom:18px;">
+      <div>
+        <div style="font-family:'IBM Plex Mono',monospace;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#C8452E;">Wholesale Restock</div>
+        <div style="font-size:22px;font-weight:700;margin-top:2px;">Order Receipt</div>
+      </div>
+      <div style="text-align:right;font-family:'IBM Plex Mono',monospace;font-size:12px;color:#5B6B62;">
+        <div>${order.id}</div>
+        <div>${fmtDate(order.createdAt)}</div>
+      </div>
+    </div>
+    <table style="width:100%;font-size:13px;margin-bottom:16px;border-collapse:collapse;">
+      <tr><td style="padding:3px 0;color:#5B6B62;width:120px;">Customer</td><td style="padding:3px 0;font-weight:600;">${order.customer}</td></tr>
+      <tr><td style="padding:3px 0;color:#5B6B62;">Status</td><td style="padding:3px 0;font-weight:600;">${order.status}</td></tr>
+      <tr><td style="padding:3px 0;color:#5B6B62;">Items</td><td style="padding:3px 0;">${order.items.length} SKUs</td></tr>
+    </table>
+    ${order.note ? `<div style="background:#EDE7D6;padding:10px 12px;border-radius:6px;font-size:12px;margin-bottom:16px;">Note: ${order.note}</div>` : ''}
+    ${Object.keys(bySupplier).sort().map(supplier => `
+      <div style="margin-bottom:14px;">
+        <div style="font-family:'IBM Plex Mono',monospace;font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:#5B6B62;border-bottom:1px solid #D9D2BE;padding-bottom:4px;margin-bottom:6px;">${supplier}</div>
+        <table style="width:100%;border-collapse:collapse;font-size:13px;">
+          ${bySupplier[supplier].map(it=>`
+            <tr style="border-bottom:1px solid #EDE7D6;">
+              <td style="padding:6px 4px;">${it.name}</td>
+              <td style="padding:6px 4px;text-align:right;white-space:nowrap;font-family:'IBM Plex Mono',monospace;">${it.qty} ${it.unit}</td>
+            </tr>`).join('')}
+        </table>
+      </div>
+    `).join('')}
+    <div style="margin-top:24px;font-size:10px;color:#5B6B62;font-family:'IBM Plex Mono',monospace;">Generated ${new Date().toLocaleString()}</div>
+  `;
+  document.body.appendChild(printDiv);
+  try{
+    const canvas = await html2canvas(printDiv, {scale:2, backgroundColor:'#ffffff'});
+    const imgData = canvas.toDataURL('image/png');
+    const { jsPDF } = window.jspdf;
+    const pdf = new jsPDF({ unit:'pt', format:'a4' });
+    const pageWidth = pdf.internal.pageSize.getWidth();
+    const pageHeight = pdf.internal.pageSize.getHeight();
+    const margin = 24;
+    const imgWidth = pageWidth - margin*2;
+    const imgHeight = canvas.height * imgWidth / canvas.width;
+
+    if(imgHeight <= pageHeight - margin*2){
+      pdf.addImage(imgData, 'PNG', margin, margin, imgWidth, imgHeight);
+    } else {
+      // paginate tall receipts across multiple pages
+      let heightLeft = imgHeight;
+      let position = 0;
+      pdf.addImage(imgData, 'PNG', margin, margin - position, imgWidth, imgHeight);
+      heightLeft -= (pageHeight - margin*2);
+      while(heightLeft > 0){
+        position += (pageHeight - margin*2);
+        pdf.addPage();
+        pdf.addImage(imgData, 'PNG', margin, margin - position, imgWidth, imgHeight);
+        heightLeft -= (pageHeight - margin*2);
+      }
+    }
+    pdf.save(order.id + '.pdf');
+  } finally {
+    document.body.removeChild(printDiv);
+  }
+}
+
+function renderOrdersList(){
+  const custFilter = document.getElementById('custFilter').value;
+  const statusFilterVal = document.getElementById('statusFilter').value;
+
+  // populate customer filter options once
+  const cf = document.getElementById('custFilter');
+  if(cf.dataset.built !== '1'){
+    CUSTOMERS.forEach(c=>{
+      const opt = document.createElement('option');
+      opt.value = c; opt.textContent = c;
+      cf.appendChild(opt);
+    });
+    cf.dataset.built = '1';
+  }
+
+  const wrap = document.getElementById('ordersList');
+  let filtered = orders;
+  if(custFilter) filtered = filtered.filter(o=>o.customer === custFilter);
+  if(statusFilterVal) filtered = filtered.filter(o=>o.status === statusFilterVal);
+
+  if(filtered.length === 0){
+    wrap.innerHTML = '<div class="empty-note" style="color:var(--ink-soft);">No orders match this filter yet.</div>';
+    return;
+  }
+
+  wrap.innerHTML = '';
+  filtered.forEach(o=>{
+    const card = document.createElement('div');
+    card.className = 'order-card ' + statusClass(o.status);
+    const totalQty = o.items.reduce((s,it)=>s+it.qty,0);
+    const isOpen = expandedOrderId === o.id;
+    card.innerHTML = `
+      <div class="order-top">
+        <div>
+          <div class="order-id">${o.id}</div>
+          <div class="order-cust">${o.customer}</div>
+          <div class="order-meta">${o.items.length} SKUs &middot; ${totalQty} units &middot; ${fmtDate(o.createdAt)}</div>
+        </div>
+        <div class="status-pill ${pillClass(o.status)}">${o.status}</div>
+      </div>
+      <div class="order-body ${isOpen ? 'open' : ''}">
+        ${o.note ? `<div class="order-note-box">Note: ${o.note}</div>` : ''}
+        <table class="order-items-tbl">
+          ${o.items.map(it=>`<tr><td>${it.name}${it.custom ? ' <span class="mono" style="color:var(--amber);font-size:10px;">(custom)</span>' : ''}</td><td class="q">${it.qty} ${it.unit}</td></tr>`).join('')}
+        </table>
+        <div class="status-row">
+          <span class="mono" style="font-size:12px;color:var(--ink-soft);">Update status:</span>
+          <select data-id="${o.id}" class="status-select">
+            ${['Pending','Packed','Shipped','Delivered','Cancelled'].map(s=>`<option value="${s}" ${s===o.status?'selected':''}>${s}</option>`).join('')}
+          </select>
+          <span class="saved-flag" id="saved-${o.id}">saved</span>
+          <button class="pdfbtn" data-id="${o.id}">⬇ Save PDF</button>
+        </div>
+      </div>
+    `;
+    card.querySelector('.order-top').onclick = ()=>{
+      expandedOrderId = (expandedOrderId === o.id) ? null : o.id;
+      renderOrdersList();
+    };
+    const sel = card.querySelector('.status-select');
+    sel.addEventListener('click', e=>e.stopPropagation());
+    sel.addEventListener('change', async (e)=>{
+      const newStatus = e.target.value;
+      o.status = newStatus;
+      try{
+        await db.collection('orders').doc(o.id).set(o);
+        const flag = document.getElementById('saved-'+o.id);
+        flag.classList.add('show');
+        setTimeout(()=>flag.classList.remove('show'), 1500);
+        renderSummary();
+        card.className = 'order-card ' + statusClass(o.status);
+        card.querySelector('.status-pill').className = 'status-pill ' + pillClass(o.status);
+        card.querySelector('.status-pill').textContent = o.status;
+      }catch(err){
+        console.error(err);
+        toast('Could not update status — try again.');
+      }
+    });
+    const pdfBtn = card.querySelector('.pdfbtn');
+    pdfBtn.addEventListener('click', async (e)=>{
+      e.stopPropagation();
+      pdfBtn.disabled = true;
+      const originalText = pdfBtn.textContent;
+      pdfBtn.textContent = 'Generating...';
+      try{
+        await exportOrderPDF(o);
+        toast('PDF saved for ' + o.id);
+      }catch(err){
+        console.error(err);
+        toast('Could not generate PDF — try again.');
+      }
+      pdfBtn.disabled = false;
+      pdfBtn.textContent = originalText;
+    });
+    wrap.appendChild(card);
+  });
+}
+
+document.getElementById('custFilter').addEventListener('change', renderOrdersList);
+document.getElementById('statusFilter').addEventListener('change', renderOrdersList);
+
+// ---------- view switching ----------
+document.querySelectorAll('.tabbtn').forEach(btn=>{
+  btn.onclick = async ()=>{
+    document.querySelectorAll('.tabbtn').forEach(b=>b.classList.remove('active'));
+    btn.classList.add('active');
+    currentView = btn.dataset.view;
+    if(currentView === 'order'){
+      document.getElementById('view-order').style.display = '';
+      document.getElementById('view-orders').style.display = 'none';
+      document.getElementById('pageTitle').textContent = 'Place a Restock Order';
+      document.getElementById('pageSub').textContent = 'Pick items, set quantities, send it to the kitchen.';
+    } else {
+      document.getElementById('view-order').style.display = 'none';
+      document.getElementById('view-orders').style.display = '';
+      document.getElementById('pageTitle').textContent = 'Order Book';
+      document.getElementById('pageSub').textContent = 'Every order sent in, with live status — save any order as a PDF.';
+      document.getElementById('cartPanel').classList.remove('open');
+      toast('Loading orders...');
+      await loadOrders();
+      renderSummary();
+      renderOrdersList();
+    }
+  };
+});
+
+// ---------- init ----------
+renderCustRow();
+renderCatalog('');
+renderCart();
+if(!FIREBASE_CONFIGURED){
+  setTimeout(()=>toast('⚠️ ยังไม่ได้ตั้งค่า Firebase — แก้ firebaseConfig ในโค้ดก่อนใช้งานจริง'), 500);
+}
+</script>
+</body>
+</html>
