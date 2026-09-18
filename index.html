@@ -7,9 +7,6 @@
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Work+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-<!-- Firebase (Firestore) — used to store orders so the site works standalone on GitHub Pages -->
-<script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore-compat.js"></script>
 <style>
   :root{
     --rail:#20302A;
@@ -726,27 +723,29 @@ function getCategory(product){
   return CATEGORY_MAP[product.no] || "Other";
 }
 
-// ================= FIREBASE SETUP =================
-// 1) Create a project at https://console.firebase.google.com
-// 2) Build a Web App inside it, enable "Firestore Database" (start in test mode, then lock down with rules below)
-// 3) Paste the config object it gives you here, replacing the placeholder values.
-const firebaseConfig = {
-  apiKey: "AIzaSyAPpB0AlB7nvGN55rBtAXRPYHWCMT1zrYg",
-  authDomain: "yakyimthai-retail.firebaseapp.com",
-  projectId: "yakyimthai-retail",
-  storageBucket: "yakyimthai-retail.firebasestorage.app",
-  messagingSenderId: "669597533383",
-  appId: "1:669597533383:web:b7659f04ef3c988f182ae2",
-  measurementId: "G-354ZHNLXRG"
-};
+// ================= GOOGLE SHEETS BACKEND (via Apps Script) =================
+// Paste the Google Apps Script "Web App" URL here (ends with /exec).
+// This single script stores orders in a Google Sheet AND sends the Telegram alert.
+// See the accompanying google-apps-script.gs file for the backend code.
+const GOOGLE_SHEETS_API_URL = "https://script.google.com/macros/s/YOUR_DEPLOYMENT_ID/exec";
+const API_CONFIGURED = !GOOGLE_SHEETS_API_URL.includes("YOUR_DEPLOYMENT_ID");
 
-const FIREBASE_CONFIGURED = firebaseConfig.projectId !== "YOUR_PROJECT_ID";
-let db = null;
-if(FIREBASE_CONFIGURED){
-  firebase.initializeApp(firebaseConfig);
-  db = firebase.firestore();
-} else {
-  console.warn("Firebase is not configured yet — orders will not be saved. Fill in firebaseConfig at the top of the script.");
+// POST helper — uses text/plain so the browser sends a "simple request"
+// (no CORS preflight, which Apps Script web apps can't answer).
+async function apiPost(action, payload){
+  const res = await fetch(GOOGLE_SHEETS_API_URL, {
+    method: "POST",
+    headers: { "Content-Type": "text/plain;charset=utf-8" },
+    body: JSON.stringify(Object.assign({ action: action }, payload))
+  });
+  return res.json();
+}
+
+// GET helper — plain GET with query params, also a "simple request".
+async function apiGet(action, params){
+  const qs = new URLSearchParams(Object.assign({ action: action }, params || {})).toString();
+  const res = await fetch(GOOGLE_SHEETS_API_URL + "?" + qs);
+  return res.json();
 }
 // ====================================================
 
@@ -974,15 +973,16 @@ document.getElementById('submitOrder').onclick = async ()=>{
     status: 'Pending',
     createdAt: new Date().toISOString()
   };
-  if(!FIREBASE_CONFIGURED){
-    toast('Firebase ยังไม่ได้ตั้งค่า — ดูคำแนะนำในไฟล์ (firebaseConfig) ก่อนใช้งานจริง');
+  if(!API_CONFIGURED){
+    toast('ยังไม่ได้ตั้งค่า Google Sheets API — ใส่ GOOGLE_SHEETS_API_URL ในโค้ดก่อนใช้งานจริง');
     return;
   }
   const btn = document.getElementById('submitOrder');
   btn.disabled = true;
   btn.textContent = 'Sending...';
   try{
-    await db.collection('orders').doc(order.id).set(order);
+    const result = await apiPost('createOrder', { order: order });
+    if(!result || result.result !== 'success') throw new Error((result && result.message) || 'Unknown error');
     cart[activeCustomer] = {};
     document.getElementById('orderNote').value = '';
     renderCart();
@@ -1000,20 +1000,21 @@ document.getElementById('submitOrder').onclick = async ()=>{
 
 // ---------- orders / admin ----------
 async function loadOrders(){
-  if(!FIREBASE_CONFIGURED){
+  if(!API_CONFIGURED){
     orders = [];
-    toast('Firebase ยังไม่ได้ตั้งค่า — ดูคำแนะนำในไฟล์ (firebaseConfig)');
+    toast('ยังไม่ได้ตั้งค่า Google Sheets API — ใส่ GOOGLE_SHEETS_API_URL ในโค้ด');
     return;
   }
   try{
-    const snap = await db.collection('orders').get();
-    const loaded = snap.docs.map(d => d.data());
+    const data = await apiGet('listOrders');
+    const loaded = Array.isArray(data) ? data : (data && Array.isArray(data.orders) ? data.orders : null);
+    if(!loaded) throw new Error((data && data.message) || 'Unexpected response');
     loaded.sort((a,b)=> new Date(b.createdAt) - new Date(a.createdAt));
     orders = loaded;
   }catch(e){
     console.error('loadOrders failed', e);
     orders = [];
-    toast('โหลดออเดอร์ไม่สำเร็จ — ตรวจสอบ Firestore rules / config');
+    toast('โหลดออเดอร์ไม่สำเร็จ — ตรวจสอบ Google Apps Script URL / การตั้งค่า');
   }
 }
 
@@ -1183,9 +1184,11 @@ function renderOrdersList(){
     sel.addEventListener('click', e=>e.stopPropagation());
     sel.addEventListener('change', async (e)=>{
       const newStatus = e.target.value;
+      const prevStatus = o.status;
       o.status = newStatus;
       try{
-        await db.collection('orders').doc(o.id).set(o);
+        const result = await apiPost('updateStatus', { id: o.id, status: newStatus });
+        if(!result || result.result !== 'success') throw new Error((result && result.message) || 'Unknown error');
         const flag = document.getElementById('saved-'+o.id);
         flag.classList.add('show');
         setTimeout(()=>flag.classList.remove('show'), 1500);
@@ -1195,6 +1198,8 @@ function renderOrdersList(){
         card.querySelector('.status-pill').textContent = o.status;
       }catch(err){
         console.error(err);
+        o.status = prevStatus;
+        e.target.value = prevStatus;
         toast('Could not update status — try again.');
       }
     });
@@ -1250,8 +1255,8 @@ document.querySelectorAll('.tabbtn').forEach(btn=>{
 renderCustRow();
 renderCatalog('');
 renderCart();
-if(!FIREBASE_CONFIGURED){
-  setTimeout(()=>toast('⚠️ ยังไม่ได้ตั้งค่า Firebase — แก้ firebaseConfig ในโค้ดก่อนใช้งานจริง'), 500);
+if(!API_CONFIGURED){
+  setTimeout(()=>toast('⚠️ ยังไม่ได้ตั้งค่า Google Sheets API — แก้ GOOGLE_SHEETS_API_URL ในโค้ดก่อนใช้งานจริง'), 500);
 }
 </script>
 </body>
