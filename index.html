@@ -550,6 +550,21 @@
   }
   .pdfbtn:disabled{opacity:.55; cursor:wait;}
 
+  .delbtn{
+    font-family:'IBM Plex Mono',monospace;
+    font-size:13px;
+    text-transform:uppercase;
+    letter-spacing:.04em;
+    background:transparent;
+    color:var(--danger);
+    border:1px solid var(--danger);
+    border-radius:5px;
+    padding:6px 10px;
+    cursor:pointer;
+    white-space:nowrap;
+  }
+  .delbtn:disabled{opacity:.55; cursor:wait;}
+
   .toast{
     position:fixed;
     top:20px; left:50%; transform:translateX(-50%);
@@ -981,7 +996,14 @@ document.getElementById('submitOrder').onclick = async ()=>{
   btn.disabled = true;
   btn.textContent = 'Sending...';
   try{
-    const result = await apiPost('createOrder', { order: order });
+    let pdfBase64 = null;
+    try{
+      pdfBase64 = await getOrderPdfBase64(order);
+    }catch(pdfErr){
+      console.warn('Could not generate receipt PDF, sending order without it', pdfErr);
+    }
+    const payload = pdfBase64 ? Object.assign({}, order, { pdfBase64: pdfBase64 }) : order;
+    const result = await apiPost('createOrder', { order: payload });
     if(!result || result.result !== 'success') throw new Error((result && result.message) || 'Unknown error');
     cart[activeCustomer] = {};
     document.getElementById('orderNote').value = '';
@@ -1043,11 +1065,7 @@ function fmtDate(iso){
 }
 
 // ---------- PDF export (renders a styled receipt via canvas so Thai text displays correctly) ----------
-async function exportOrderPDF(order){
-  if(!window.html2canvas || !window.jspdf){
-    toast('PDF library still loading — try again in a moment');
-    return;
-  }
+function buildReceiptDiv(order){
   const bySupplier = {};
   order.items.forEach(it=>{
     const key = it.channel || 'Custom';
@@ -1088,6 +1106,16 @@ async function exportOrderPDF(order){
     `).join('')}
     <div style="margin-top:24px;font-size:13px;color:#5B6B62;font-family:'IBM Plex Mono',monospace;">Generated ${new Date().toLocaleString()}</div>
   `;
+  return printDiv;
+}
+
+// Renders the order to a jsPDF instance (paginating tall receipts). Caller
+// decides what to do with it — save to disk, or read out as base64.
+async function renderOrderPdf(order){
+  if(!window.html2canvas || !window.jspdf){
+    throw new Error('PDF library still loading');
+  }
+  const printDiv = buildReceiptDiv(order);
   document.body.appendChild(printDiv);
   try{
     const canvas = await html2canvas(printDiv, {scale:2, backgroundColor:'#ffffff'});
@@ -1115,10 +1143,25 @@ async function exportOrderPDF(order){
         heightLeft -= (pageHeight - margin*2);
       }
     }
-    pdf.save(order.id + '.pdf');
+    return pdf;
   } finally {
     document.body.removeChild(printDiv);
   }
+}
+
+async function exportOrderPDF(order){
+  const pdf = await renderOrderPdf(order);
+  pdf.save(order.id + '.pdf');
+}
+
+// Used to attach the receipt to the "new order" Telegram alert — same
+// render path as the download button, just read out as base64 instead
+// of saved to disk.
+async function getOrderPdfBase64(order){
+  const pdf = await renderOrderPdf(order);
+  const dataUri = pdf.output('datauristring'); // "data:application/pdf;filename=...;base64,JVBERi0..."
+  const comma = dataUri.indexOf(',');
+  return dataUri.substring(comma + 1);
 }
 
 function renderOrdersList(){
@@ -1173,6 +1216,7 @@ function renderOrdersList(){
           </select>
           <span class="saved-flag" id="saved-${o.id}">saved</span>
           <button class="pdfbtn" data-id="${o.id}">⬇ Save PDF</button>
+          <button class="delbtn" data-id="${o.id}">🗑 Delete</button>
         </div>
       </div>
     `;
@@ -1218,6 +1262,28 @@ function renderOrdersList(){
       }
       pdfBtn.disabled = false;
       pdfBtn.textContent = originalText;
+    });
+    const delBtn = card.querySelector('.delbtn');
+    delBtn.addEventListener('click', async (e)=>{
+      e.stopPropagation();
+      if(!confirm('ลบออเดอร์ ' + o.id + ' ของ ' + o.customer + ' ใช่หรือไม่?\nการลบไม่สามารถย้อนกลับได้')) return;
+      delBtn.disabled = true;
+      const originalText = delBtn.textContent;
+      delBtn.textContent = 'Deleting...';
+      try{
+        const result = await apiPost('deleteOrder', { id: o.id });
+        if(!result || result.result !== 'success') throw new Error((result && result.message) || 'Unknown error');
+        orders = orders.filter(x=>x.id !== o.id);
+        if(expandedOrderId === o.id) expandedOrderId = null;
+        renderSummary();
+        renderOrdersList();
+        toast('Deleted order ' + o.id);
+      }catch(err){
+        console.error(err);
+        toast('Could not delete order — try again.');
+        delBtn.disabled = false;
+        delBtn.textContent = originalText;
+      }
     });
     wrap.appendChild(card);
   });
